@@ -77,3 +77,7 @@ export const CreditRevocationBody = Type.Object({
 	ticketKey: Type.String({ minLength: 1, description: "Clave del reporte (ej. STATUS-42)" }),
 	token: Type.String({ minLength: 1, description: "Código de revocación entregado al enviar el reporte" }),
 });
+
+export const CertificateQuery = Type.Object({
+	lang: Type.Optional(Type.String()),
+});

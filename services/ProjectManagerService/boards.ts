@@ -142,6 +142,8 @@ const TICKETS_BOARD_FIELDS: ReadonlyArray<CustomFieldDef> = [
 	// quien reportó perdió su código de revocación (ver `revokeBugBountyCredit`).
 	{ id: "wantsCredit", name: "Acepta crédito público", type: "label", options: ["false", "true"] },
 	{ id: "creditName", name: "Handle de crédito", type: "text" },
+	// `private`: sólo quien reportó (con cuenta) o quien ve el ticket. `public`: además, enlazado en el log.
+	{ id: "certificate", name: "Certificado", type: "label", options: ["none", "private", "public"] },
 	// Clave del ticket original al mover una tarjeta a la columna "Duplicado".
 	{ id: "duplicateOf", name: "Duplicado de", type: "text" },
 	// ── Requerimientos de autoridades (triage estructurado, no texto libre) ──

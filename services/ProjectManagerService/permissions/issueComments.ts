@@ -42,6 +42,8 @@ function isAssignee(issue: Issue, userId: string, groupIds: string[]): boolean {
 export const issueCommentsChecker: CommentPermissionChecker = async (action, ctx, comment) => {
 	const c = ctx as IssueCommentEndpointCtx;
 	if (!c.project || !c.issue) return false;
+	// El id del comentario llega del cliente: sin atarlo al issue autorizado, un issue propio abre cualquiera.
+	if (comment && (comment.targetType !== "pm-issue" || comment.targetId !== c.issue.id)) return false;
 
 	// Sin excepciones por rol global: un tablero ajeno ni siquiera se resuelve (ver
 	// `isProjectVisible`), así que acá sólo queda el aislamiento por contexto de org.

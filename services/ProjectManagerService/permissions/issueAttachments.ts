@@ -32,6 +32,8 @@ function isAssignee(issue: Issue, userId: string, groupIds: string[]): boolean {
 export const issueAttachmentsChecker: AttachmentPermissionChecker = async (action, ctx, attachment) => {
 	const c = ctx as IssueAttachmentEndpointCtx;
 	if (!c.project || !c.issue) return false;
+	// Igual que en comentarios: el adjunto tiene que ser del issue sobre el que se autorizó.
+	if (attachment && attachment.ownerId !== c.issue.id) return false;
 
 	if (!isProjectAccessibleInOrgContext(c.project, c.tokenOrgId)) return false;
 	const isSystemBoardAdmin = isSystemBoard(c.project) && (c.pmCtx.isGlobalAdmin || c.pmCtx.hasGlobalPMWrite);

@@ -1,4 +1,6 @@
-import { RegisterEndpoint, type EndpointCtx } from "@services/core/EndpointManagerService/index.js";
+import { Readable } from "node:stream";
+import { RegisterEndpoint, UncommonResponse, type EndpointCtx } from "@services/core/EndpointManagerService/index.js";
+import { canPrintCertificate, renderBountyCertificate } from "@common/utils/bounty-certificate.ts";
 import { ProjectManagerError } from "@common/types/custom-errors/ProjectManagerError.ts";
 import { AuthorizationError } from "@common/types/custom-errors/AuthorizationError.ts";
 import { AuditError } from "@common/types/custom-errors/AuditError.ts";
@@ -148,6 +150,8 @@ function normalizeAuthorityDecision(data: unknown): AuthorityDecisionInput {
 		itemsDisclosed: Number.isFinite(items) && items > 0 ? Math.floor(items) : 0,
 	};
 }
+
+const CERTIFICATE_RATE_LIMIT = { max: 20, timeWindow: 60_000 };
 
 export class SupportTicketEndpoints {
 	private static service: ProjectManagerService;
@@ -363,6 +367,57 @@ export class SupportTicketEndpoints {
 	static async publicBugBounty(_ctx: EndpointCtx) {
 		const entries = await SupportTicketEndpoints.service.supportTickets.listPublicBugBounty(SupportTicketEndpoints.kernelKey);
 		return { data: entries };
+	}
+
+	/**
+	 * Certificado de agradecimiento en PDF. Sin permisos declarados porque el público se baja sin
+	 * sesión; el privado se autoriza acá. Todo rechazo es el mismo 404, para no confirmar tickets.
+	 */
+	@RegisterEndpoint({
+		method: "GET",
+		url: "/api/pm/bug-bounty/certificate/:ticketKey",
+		options: {
+			rateLimit: CERTIFICATE_RATE_LIMIT,
+			tag: "ProjectManagerService/SupportTickets",
+			summary: "Descarga el certificado de un reporte de bug bounty",
+			description:
+				"Requiere ticket resuelto, crédito consentido y el campo `certificate` en `private` o `public`. El público lo baja cualquiera; el privado, quien reportó o quien tenga acceso al ticket. `lang`: `es` (por defecto) o `en`.",
+			schema: { params: TS.TicketKeyParams, querystring: TS.CertificateQuery },
+		},
+	})
+	static async certificate(ctx: EndpointCtx<{ ticketKey: string }>) {
+		const svc = SupportTicketEndpoints.service;
+		const { ticketKey } = ctx.params;
+		const record = await svc.supportTickets.getBugBountyCertificate(SupportTicketEndpoints.kernelKey, ticketKey);
+		const allowed =
+			record && (record.isPublic || (await SupportTicketEndpoints.canReadPrivateCertificate(ctx, record.issueId, record.reporterUserId)));
+		if (!allowed || !canPrintCertificate(record.data)) {
+			throw new ProjectManagerError(404, "ISSUE_NOT_FOUND", `No hay un certificado disponible para ${ticketKey}`);
+		}
+
+		const lang = ctx.query.lang === "en" ? "en" : "es";
+		const pdf = renderBountyCertificate(record.data, { lang, isPublic: record.isPublic });
+		throw UncommonResponse.stream(Readable.from([pdf]), {
+			headers: {
+				"Content-Type": "application/pdf",
+				"Content-Disposition": `attachment; filename="adc-certificate-${encodeURIComponent(record.data.reference!)}.pdf"`,
+				"Content-Length": String(pdf.length),
+				// Revocar el crédito tiene que cortar la descarga en el momento.
+				"Cache-Control": "private, no-store",
+			},
+		});
+	}
+
+	private static async canReadPrivateCertificate(ctx: EndpointCtx, issueId: string, reporterUserId: string | null): Promise<boolean> {
+		if (!ctx.user) return false;
+		if (ctx.user.id === reporterUserId) return true;
+		const svc = SupportTicketEndpoints.service;
+		try {
+			const pmCtx = await svc.buildPMCtx(SupportTicketEndpoints.kernelKey, ctx);
+			return !!(await svc.issues.get(issueId, pmCtx, ctx.token ?? undefined));
+		} catch {
+			return false;
+		}
 	}
 
 	/**

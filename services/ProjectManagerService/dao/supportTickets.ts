@@ -25,6 +25,7 @@ import type { ILogger } from "@interfaces/utils/ILogger.js";
 import { generateId, safeEqualHex, sha256Hex } from "@common/utils/crypto.ts";
 import type { CustomFieldValue } from "@common/types/project-manager/CustomField.ts";
 import { deriveBugBountyStatus, type BugBountyPublicEntry } from "@common/types/project-manager/BugBounty.ts";
+import type { BountyCertificateData } from "@common/utils/bounty-certificate.ts";
 import type { IssueManager } from "./issues.js";
 import type { ProjectManager } from "./projects.js";
 import { redactLabeledParagraphs } from "./redact.ts";
@@ -239,8 +240,44 @@ export class SupportTicketManager {
 				severity: (cf.severity as BugBountyPublicEntry["severity"]) ?? null,
 				creditHandle: disclosed && wantsCredit && typeof cf.creditName === "string" ? cf.creditName : null,
 				description: published && typeof cf.originalDescription === "string" ? cf.originalDescription : null,
+				hasCertificate: isCertificatePublic(status, cf),
 			};
 		});
+	}
+
+	/**
+	 * Datos del certificado de un reporte, o `null` si no corresponde emitirlo (no resuelto, sin
+	 * nombre consentido o sin certificado habilitado). Quién puede bajar uno privado lo decide el endpoint.
+	 */
+	async getBugBountyCertificate(kernelKey: symbol, ticketKey: string): Promise<BugBountyCertificateRecord | null> {
+		if (kernelKey !== this.kernelKey) throw new Error("Acceso denegado: kernel key inválida");
+		const slug = this.#projectSlug();
+		const project = await this.projects.getInternals(kernelKey).fetchGlobalProjectBySlug(slug);
+		if (!project) return null;
+
+		const doc = await this.issueModel
+			.findOne({ projectId: project.id, key: ticketKey, "customFields.bugBounty": "true" })
+			.lean<Issue | null>();
+		if (!doc) return null;
+
+		const cf = doc.customFields ?? {};
+		const column = project.kanbanColumns.find((c) => c.key === doc.columnKey);
+		const status = deriveBugBountyStatus(doc.columnKey, column?.name);
+		const enabled = cf.certificate === "private" || cf.certificate === "public";
+		if (status !== "resolved" || !enabled || cf.wantsCredit !== "true" || typeof cf.creditName !== "string") return null;
+
+		return {
+			issueId: doc.id,
+			reporterUserId: typeof cf.reportedByUserId === "string" ? cf.reportedByUserId : null,
+			isPublic: isCertificatePublic(status, cf),
+			data: {
+				name: cf.creditName,
+				reference: ticketKey,
+				severity: (cf.severity as BugBountyPublicEntry["severity"]) ?? null,
+				reportedAt: typeof cf.reportedAt === "string" ? cf.reportedAt : null,
+				descriptionHash: typeof cf.descriptionHash === "string" ? cf.descriptionHash : null,
+			},
+		};
 	}
 
 	/**
@@ -331,6 +368,18 @@ export class SupportTicketManager {
 		}
 		return slug;
 	}
+}
+
+export interface BugBountyCertificateRecord {
+	issueId: string;
+	reporterUserId: string | null;
+	isPublic: boolean;
+	data: BountyCertificateData;
+}
+
+/** Publicar el nombre exige lo mismo que publicar el handle en el log, más elegir `public`. */
+function isCertificatePublic(status: string, cf: Record<string, unknown>): boolean {
+	return status === "resolved" && cf.certificate === "public" && cf.publicDisclosure === "true" && cf.wantsCredit === "true" && !!cf.creditName;
 }
 
 /**
@@ -522,6 +571,7 @@ function supportTicketCustomFields(
 			creditRevocationHash: creditToken ? sha256Hex(creditToken) : null,
 			publicDisclosure: "false",
 			addedToAcknowledgments: "false",
+			certificate: "none",
 			// Se completa sólo si el triage lo cierra como duplicado (columna "Duplicado").
 			duplicateOf: null,
 		};

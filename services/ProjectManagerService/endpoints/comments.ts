@@ -132,10 +132,10 @@ export class IssueCommentsEndpoints {
 	})
 	static async thread(ctx: EndpointCtx<{ id: string; rootId: string }>) {
 		const svc = IssueCommentsEndpoints.service;
-		const { commentCtx } = await buildIssueResourceCtx(svc, IssueCommentsEndpoints.kernelKey, ctx);
+		const { issue, commentCtx } = await buildIssueResourceCtx(svc, IssueCommentsEndpoints.kernelKey, ctx);
 		const cursor = ctx.query.cursor || null;
 		const limit = ctx.query.limit ? Number(ctx.query.limit) : undefined;
-		const page = await svc.issueComments.getThread(commentCtx, ctx.params.rootId, { cursor, limit });
+		const page = await svc.issueComments.getThread(commentCtx, { targetType: TARGET_TYPE, targetId: issue.id }, ctx.params.rootId, { cursor, limit });
 		return attachFreshAuthorProfiles(svc, page);
 	}
 
